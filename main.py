@@ -1,14 +1,33 @@
 import json
+import logging
 import os
 from dotenv import load_dotenv
-from fastapi import FastAPI, WebSocket, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from google import genai
 
 load_dotenv()
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("voice-ai")
+
+SYSTEM_INSTRUCTION = (
+    "You are a helpful phone assistant. "
+    "Give concise, natural, voice-friendly replies of 1 to 3 short sentences at a time. "
+    "Do not use markdown, bullet points, numbered lists, or special formatting, "
+    "because your responses will be spoken aloud."
+)
+
 app = FastAPI()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
+
+@app.get("/")
+async def health_check():
+    return {"status": "ok", "service": "voice-ai"}
 
 
 @app.post("/twiml")
@@ -26,22 +45,43 @@ async def twiml_webhook(request: Request):
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
-    chat = client.chats.create(
-        model="gemini-2.5-flash",
-        config={"system_instruction": "You are a helpful phone assistant. Keep answers short and natural for speech."},
-    )
+    client_host = ws.client.host if ws.client else "unknown"
+    logger.info("WebSocket connected (client=%s)", client_host)
+
+    try:
+        chat = client.chats.create(
+            model="gemini-2.5-flash",
+            config={"system_instruction": SYSTEM_INSTRUCTION},
+        )
+    except Exception:
+        logger.exception("Gemini API error while creating chat session (client=%s)", client_host)
+        try:
+            await ws.close(code=1011)
+        except Exception:
+            pass
+        return
+
     try:
         while True:
             raw = await ws.receive_text()
-            data = json.loads(raw)
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                logger.warning("Invalid JSON received on /ws (client=%s): %r", client_host, raw[:200])
+                continue
 
             if data.get("type") == "prompt":
                 user_text = data.get("voicePrompt", "").strip()
                 if not user_text:
                     continue
 
-                response = chat.send_message(user_text)
-                reply_text = response.text or "Sorry, I didn't catch that."
+                logger.info("Received prompt (client=%s, chars=%d)", client_host, len(user_text))
+                try:
+                    response = chat.send_message(user_text)
+                    reply_text = response.text or "Sorry, I didn't catch that."
+                except Exception:
+                    logger.exception("Gemini API error while generating reply (client=%s)", client_host)
+                    reply_text = "Sorry, I ran into a temporary issue. Please try again."
 
                 await ws.send_text(
                     json.dumps({
@@ -50,5 +90,7 @@ async def websocket_endpoint(ws: WebSocket):
                         "last": True,
                     })
                 )
+    except WebSocketDisconnect as exc:
+        logger.info("WebSocket disconnected (client=%s, code=%s)", client_host, exc.code)
     except Exception:
-        pass
+        logger.exception("Unexpected error in /ws WebSocket handler (client=%s)", client_host)
