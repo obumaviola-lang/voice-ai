@@ -25,7 +25,9 @@ SYSTEM_INSTRUCTION = (
     "Incoming text comes from browser speech-to-text and may occasionally misspell local names. "
     "The user's full name is \"Obuma Ni-ebisu Viola\". If the transcript says \"Obama\" or mishears "
     "parts of \"Obuma Ni-ebisu Viola\" in a personal introduction or when addressing the user, "
-    "interpret and spell it as \"Obuma Ni-ebisu Viola\"."
+    "interpret and spell it as \"Obuma Ni-ebisu Viola\". "
+    "Ignore minor speech-to-text typos, preserve user-corrected spellings (like \"Obuma\"), "
+    "and ask briefly only if a name or key term is unclear."
 )
 
 app = FastAPI()
