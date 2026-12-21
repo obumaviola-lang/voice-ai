@@ -34,6 +34,15 @@ app = FastAPI()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
 
+def create_chat_session():
+    return client.chats.create(
+        model=GEMINI_MODEL,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_INSTRUCTION,
+        ),
+    )
+
+
 @app.get("/")
 async def health_check():
     return {"status": "ok", "service": "voice-ai"}
@@ -58,12 +67,7 @@ async def websocket_endpoint(ws: WebSocket):
     logger.info("WebSocket connected (client=%s)", client_host)
 
     try:
-        chat = client.chats.create(
-            model=GEMINI_MODEL,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-            ),
-        )
+        chat = create_chat_session()
     except Exception as exc:
         logger.exception(
             "Gemini API error while creating chat session (client=%s, model=%s): %s",
@@ -86,7 +90,22 @@ async def websocket_endpoint(ws: WebSocket):
                 logger.warning("Invalid JSON received on /ws (client=%s): %r", client_host, raw[:200])
                 continue
 
-            if data.get("type") == "prompt":
+            msg_type = data.get("type")
+
+            if msg_type in ("clear", "reset"):
+                try:
+                    chat = create_chat_session()
+                    logger.info("Cleared Gemini chat session (client=%s)", client_host)
+                except Exception as exc:
+                    logger.exception(
+                        "Gemini API error while resetting chat session (client=%s, model=%s): %s",
+                        client_host,
+                        GEMINI_MODEL,
+                        exc,
+                    )
+                continue
+
+            if msg_type == "prompt":
                 user_text = data.get("voicePrompt", "").strip()
                 if not user_text:
                     continue
