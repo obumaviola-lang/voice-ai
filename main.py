@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from google import genai
+from google.genai import types
 
 load_dotenv()
 
@@ -13,6 +14,8 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("voice-ai")
+
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 SYSTEM_INSTRUCTION = (
     "You are a helpful phone assistant. "
@@ -50,11 +53,18 @@ async def websocket_endpoint(ws: WebSocket):
 
     try:
         chat = client.chats.create(
-            model="gemini-2.5-flash",
-            config={"system_instruction": SYSTEM_INSTRUCTION},
+            model=GEMINI_MODEL,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+            ),
         )
-    except Exception:
-        logger.exception("Gemini API error while creating chat session (client=%s)", client_host)
+    except Exception as exc:
+        logger.exception(
+            "Gemini API error while creating chat session (client=%s, model=%s): %s",
+            client_host,
+            GEMINI_MODEL,
+            exc,
+        )
         try:
             await ws.close(code=1011)
         except Exception:
@@ -79,8 +89,13 @@ async def websocket_endpoint(ws: WebSocket):
                 try:
                     response = chat.send_message(user_text)
                     reply_text = response.text or "Sorry, I didn't catch that."
-                except Exception:
-                    logger.exception("Gemini API error while generating reply (client=%s)", client_host)
+                except Exception as exc:
+                    logger.exception(
+                        "Gemini API error while generating reply (client=%s, model=%s): %s",
+                        client_host,
+                        GEMINI_MODEL,
+                        exc,
+                    )
                     reply_text = "Sorry, I ran into a temporary issue. Please try again."
 
                 await ws.send_text(
