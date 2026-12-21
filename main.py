@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -92,6 +93,10 @@ async def websocket_endpoint(ws: WebSocket):
 
             msg_type = data.get("type")
 
+            if msg_type == "ping":
+                await ws.send_text(json.dumps({"type": "pong"}))
+                continue
+
             if msg_type in ("clear", "reset"):
                 try:
                     chat = create_chat_session()
@@ -112,7 +117,7 @@ async def websocket_endpoint(ws: WebSocket):
 
                 logger.info("Received prompt (client=%s, chars=%d)", client_host, len(user_text))
                 try:
-                    response = chat.send_message(user_text)
+                    response = await asyncio.to_thread(chat.send_message, user_text)
                     reply_text = response.text or "Sorry, I didn't catch that."
                 except Exception as exc:
                     logger.exception(
